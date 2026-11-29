@@ -228,6 +228,44 @@ py -3.13 -m venv .venv
 >   .\.venv\Scripts\python.exe -m app.db.seed
 >   ```
 
+### Bước 4b (tuỳ chọn): Dữ liệu demo phong phú cho frontend (`app.db.seed_demo`)
+Dùng **thay cho** `app.db.seed` khi cần dữ liệu để demo giao diện. Tắt server trước khi chạy.
+```bat
+.\.venv\Scripts\python.exe -m app.db.seed_demo --reset
+```
+* Không có `--reset`: chỉ chạy khi DB còn trống (chưa có user nào); nếu DB đã có dữ liệu thì dừng với mã lỗi `2`.
+* `--reset`: xóa `it_assets.db`, `-wal`, `-shm` và thư mục `storage/handovers/`, chạy `alembic upgrade head`, rồi seed.
+* Luôn từ chối chạy khi `APP_ENV=production`.
+* Mọi mốc thời gian đều **tính tương đối theo ngày chạy** (ví dụ "9 ngày trước"). Lịch sử được dựng bằng chính các service nghiệp vụ, chạy bên trong `override_utc_now(...)` (`app/core/database.py`) để "tua đồng hồ" về quá khứ. Nhờ vậy `audit_logs`, `auth_logs`, `notifications`, `stock_movements` và `assignments` đều sinh tự nhiên, không ghi đè thời gian sau khi đã ghi.
+* Chạy lại với `--reset` cho cùng một bộ dữ liệu (random seed cố định `2026`); chỉ UUID và tên file lưu trữ là khác.
+
+**Tài khoản demo:**
+
+| Username | Mật khẩu | Vai trò | Ghi chú |
+| :--- | :--- | :--- | :--- |
+| `admin` | `Admin@123456` | ADMIN | Nguyễn Quản Trị - Phòng IT |
+| `alice` | `User@123456` | USER | Nguyễn Thị An - Phát triển phần mềm |
+| `bob` | `User@123456` | USER | Trần Văn Bình - Quản lý sản phẩm |
+| `charlie` | `User@123456` | USER | Lê Minh Châu - Thiết kế UI/UX |
+| `dung` | `User@123456` | USER | Phạm Tiến Dũng - Kế toán |
+| `em.hoang` | `User@123456` | USER | Hoàng Thu Em - Nhân sự (username tối thiểu 3 ký tự) |
+| `phuong` | `User@123456` | USER | Vũ Thanh Phương - Kinh doanh |
+| `giang` | `User@123456` | USER | Đỗ Hà Giang - Marketing |
+| `hung` | `User@123456` | USER | Bùi Quốc Hùng - Vận hành |
+| `newbie` | `Newbie@123456` | USER | Mới tạo, **bắt buộc đổi mật khẩu** lần đầu |
+| `tuan` | `User@123456` | USER | **Đã bị khóa**, không đăng nhập được |
+
+**Nội dung dữ liệu (N = số ngày trước ngày chạy):**
+* **Danh mục:** Laptop (Acer Nitro 5, Dell Latitude 5440, MacBook Air M2), Màn hình (Dell 24", LG 27"), Phụ kiện `CONSUMABLE` (Chuột, Bàn phím, Cáp HDMI).
+* **30 thiết bị:** 14 `ASSIGNED`, 11 `IN_STOCK`, 2 `REPAIRING`, 1 `LOST`, 2 `RETIRED`, có vị trí (Kho tầng 1, Phòng IT, Tầng 3 - Khu A, ...). Vì `IN_STOCK` chỉ được chuyển sang `ASSIGNED`, các máy hỏng/mất/thanh lý đều đã được cấp cho người dùng trước khi đổi trạng thái.
+* **Bảo hành:** 2 máy hết hạn trong 7 ngày, 3 máy trong 30 ngày, 3 máy trong 90 ngày, 1 máy đã hết hạn, còn lại > 1 năm. Job cảnh báo bảo hành được chạy ở cuối nên dashboard và thông báo có sẵn nội dung.
+* **Truy vết `IT-ACER-01`:** Admin cấp cho `alice` (N=9) → `alice` bàn giao cho `bob` (N=7, ảnh PNG) → `bob` bàn giao cho `charlie` (N=4, PDF); cả hai biên bản đã được Admin xác nhận. Bước Admin cấp máy là assignment nên không có biên bản.
+* **Bàn giao khác:** 1 TRANSFER `PENDING_CONFIRM` (`dung` → `em.hoang`, chờ quá 3 ngày); 1 TRANSFER `DISPUTED` (`phuong` → `giang`, đã hoàn tác về `phuong`); 1 LOAN sắp đến hạn (`hung` → `alice`, hạn sau 2 ngày); 1 LOAN quá hạn (`giang` → `bob`).
+* **Kho vật tư:** Chuột còn 3 (dưới ngưỡng 5), Bàn phím 12, Cáp HDMI 40; có các dòng `IMPORT`, `EXPORT`, `FULFILL`, `RETURN` (`RETURN` sinh ra khi khóa `tuan` và thu hồi vật tư).
+* **Yêu cầu:** 20 `PENDING` cùng xin chuột (8 người, demo tranh chấp 3 con / 20 yêu cầu), 1 `APPROVED`, 1 `PARTIALLY_FULFILLED` (xin 5, đã cấp 3), 1 `FULFILLED`, 1 `REJECTED` (có lý do), 1 `CLOSED`, 1 `CANCELLED`.
+* **Log:** đăng nhập thành công, đăng nhập thất bại từ nhiều IP/username (có 1 đợt brute-force gây khóa tạm thời, đã hết hạn), đổi mật khẩu, khóa/mở khóa tài khoản.
+* **Thông báo:** thông báo cũ đã được đánh dấu đọc. Admin còn thông báo chưa đọc về bảo hành, báo cáo bàn giao mới và yêu cầu mới; user còn thông báo chưa đọc về kết quả yêu cầu.
+
 ### Bước 5: Chạy Server
 ```bat
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
@@ -354,10 +392,23 @@ Nhấn **`F5`** để khởi động server ở chế độ Debug (có thể đ�
 
 ---
 
-## 5. Khuyến nghị tích hợp Next.js
+## 5. Frontend (Next.js)
 
-* **Lưu trữ Token:** Next.js nên dùng **BFF / Route Handlers (Server-side)** hoặc lưu `refresh_token` trong **`httpOnly; Secure; SameSite=Lax` Cookie**, còn `access_token` giữ trong memory để tránh XSS đọc từ `localStorage`.
-* **Xử lý lỗi theo `error.code`:** Mọi lỗi trả về dạng `{"success": false, "error": {"code": "...", "message": "..."}}` (vd: `PASSWORD_CHANGE_REQUIRED`, `TOKEN_EXPIRED`, `OUT_OF_STOCK`, `OPTIMISTIC_LOCK_CONFLICT`).
+Frontend nằm trong thư mục [`frontend/`](frontend/README.md) (Next.js 16 + Ant Design 5 + TanStack Query). Chạy backend như trên, sau đó:
+
+```powershell
+cd frontend
+npm install
+Copy-Item .env.example .env.local
+npm run dev
+```
+
+Mở `http://localhost:3000` (dùng `localhost` vì CORS chỉ cho phép origin này).
+
+* **Lưu trữ Token (bản LAB):** token lưu trong `sessionStorage`, nên mỗi tab là một phiên độc lập (demo nhiều tài khoản cùng lúc). Đánh đổi bảo mật được ghi trong [`frontend/README.md`](frontend/README.md). Khi triển khai thật nên chuyển sang **BFF / Route Handlers** hoặc cookie **`httpOnly; Secure; SameSite`**.
+* **Xử lý lỗi theo `error.code`:** mọi lỗi có dạng `{"success": false, "error": {"code": "...", "message": "..."}}`. Frontend ánh xạ toàn bộ mã lỗi trong một file duy nhất, `frontend/src/lib/errors.ts`.
+* **Chỗ API còn thiếu cho frontend:** [`docs/backend-gaps.md`](docs/backend-gaps.md).
+
 ## 6. Backup SQLite & Triển khai Production (Docker + HTTPS)
 
 * **Backup SQLite an toàn khi server đang chạy (WAL mode):**
