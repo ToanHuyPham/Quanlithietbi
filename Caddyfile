@@ -1,0 +1,5 @@
+# Replace with your internal domain (e.g. assets.company.com) for automatic HTTPS
+# For local HTTPS testing, use: localhost
+localhost {
+    reverse_proxy api:8000
+}

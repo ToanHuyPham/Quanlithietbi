@@ -1,0 +1,331 @@
+================================================================================
+BỘ KỊCH BẢN TEST CHUẨN - HỆ THỐNG QUẢN LÝ THIẾT BỊ IT NỘI BỘ
+Cấu trúc chuẩn mỗi Test Case:
+  [Mã TC] Tên kịch bản
+  - Tiền điều kiện: Trạng thái hệ thống/dữ liệu cần có trước khi chạy
+  - Các bước thực hiện: Hành động theo thứ tự
+  - Kết quả mong đợi: HTTP Status, Error Code (nếu có), và trạng thái DB/Dữ liệu
+================================================================================
+
+--------------------------------------------------------------------------------
+PHẦN 1: AUTH (XÁC THỰC & BẢO MẬT ĐĂNG NHẬP)
+--------------------------------------------------------------------------------
+[TC-AUTH-01] Kiểm tra sức khỏe hệ thống (/health)
+- Tiền điều kiện: Server đang chạy, kết nối SQLite bình thường.
+- Các bước: Gọi GET /health.
+- Kết quả mong đợi: 200 OK, {"success": true, "data": {"status": "healthy", "database": "ok"}}, có header X-Request-ID.
+
+[TC-AUTH-02] Đăng nhập Admin & làm mới Token (Refresh Token Rotation)
+- Tiền điều kiện: Đã có tài khoản admin (role=ADMIN).
+- Các bước:
+  1. Gọi POST /api/v1/auth/login với admin / Admin@123456.
+  2. Gọi GET /api/v1/auth/me bằng access_token vừa nhận.
+  3. Gọi POST /api/v1/auth/refresh với refresh_token vừa nhận.
+  4. Dùng lại refresh_token CŨ gọi /auth/refresh lần nữa.
+  5. Gọi POST /api/v1/auth/logout (all_sessions=true).
+- Kết quả mong đợi:
+  - B1: 200 OK, trả access_token + refresh_token, must_change_password=false.
+  - B2: 200 OK, role="ADMIN".
+  - B3: 200 OK, trả cặp token mới.
+  - B4: 401 TOKEN_REVOKED (token cũ bị vô hiệu hóa sau rotation).
+  - B5: 200 OK; access_token hiện tại bị vô hiệu ở các request sau (401 TOKEN_REVOKED).
+
+[TC-AUTH-03] User mới bắt buộc đổi mật khẩu lần đầu trước khi dùng hệ thống
+- Tiền điều kiện: Admin tạo user_a (không truyền mật khẩu -> mặc định User@123456, must_change_password=true).
+- Các bước:
+  1. user_a đăng nhập bằng User@123456.
+  2. user_a thử gọi GET /api/v1/devices và PATCH /api/v1/users/me.
+  3. user_a gọi POST /api/v1/auth/change-password đổi sang MatKhauMoi@123.
+  4. user_a đăng nhập lại bằng MatKhauMoi@123, gọi lại GET /api/v1/devices và PATCH /api/v1/users/me.
+- Kết quả mong đợi:
+  - B2: Bị chặn 403 PASSWORD_CHANGE_REQUIRED.
+  - B3: 200 OK, ghi auth_logs (PASSWORD_CHANGED).
+  - B4: 200 OK, sửa thông tin cá nhân thành công (version tăng lên 2).
+
+[TC-AUTH-04] Đăng nhập bằng tài khoản đã bị khóa (Admin khóa)
+- Tiền điều kiện: Tài khoản user_b đang có token hợp lệ, sau đó bị Admin khóa.
+- Các bước:
+  1. user_b dùng token cũ gọi GET /api/v1/devices.
+  2. user_b thử đăng nhập lại POST /api/v1/auth/login.
+- Kết quả mong đợi:
+  - B1: 401 ACCOUNT_INACTIVE (token đang sống cũng bị vô hiệu ngay lập tức).
+  - B2: 401 ACCOUNT_INACTIVE (không đăng nhập được).
+
+[TC-AUTH-05] Chống spam đăng nhập sai mật khẩu (Rate Limit & Lockout)
+- Tiền điều kiện: Tài khoản charlie đang hoạt động.
+- Các bước:
+  1. Gửi POST /api/v1/auth/login với charlie + mật khẩu sai 5 lần liên tiếp.
+  2. Gửi tiếp lần thứ 6.
+- Kết quả mong đợi:
+  - Lần 1-5: 401 INVALID_CREDENTIALS (thông báo chung chung, không lộ user có tồn tại hay không), ghi auth_logs (LOGIN_FAILED).
+  - Lần 6: 429 RATE_LIMITED (kèm header Retry-After), ghi auth_logs (ACCOUNT_LOCKED).
+
+[TC-AUTH-06] Miễn chặn đổi mật khẩu cho GET /auth/me khi must_change_password=true
+- Tiền điều kiện: User mới có must_change_password=true.
+- Các bước: User gọi GET /api/v1/auth/me và GET /api/v1/devices.
+- Kết quả mong đợi:
+  - GET /auth/me -> 200 OK, trả đầy đủ role, must_change_password=true.
+  - GET /devices -> 403 PASSWORD_CHANGE_REQUIRED.
+
+--------------------------------------------------------------------------------
+PHẦN 2: USERS (QUẢN LÝ TÀI KHOẢN & PHÂN QUYỀN)
+--------------------------------------------------------------------------------
+[TC-USER-01] Admin tạo nhiều tài khoản, xem danh sách, khóa, mở khóa, reset mật khẩu, xóa mềm
+- Tiền điều kiện: Đăng nhập quyền ADMIN.
+- Các bước:
+  1. Admin tạo User A, B (đủ thông tin: ngày sinh, ngày vào công ty, sđt, phòng ban).
+  2. Gọi GET /api/v1/users kiểm tra A, B đã có trong danh sách.
+  3. Tạo thêm User C, D, E, G.
+  4. Khóa User C -> Mở khóa User C -> Reset mật khẩu User D -> Xóa mềm User E.
+- Kết quả mong đợi:
+  - B1-B3: Tạo thành công (201), danh sách hiển thị đủ A, B, C, D, E, G.
+  - B4: Khóa (is_active=false), Mở khóa (is_active=true), Reset (trả mật khẩu tạm mới, must_change_password=true), Xóa mềm (User E biến mất khỏi GET /users).
+
+[TC-USER-02] Xóa nhầm tài khoản rồi tạo lại y chang (username & email cũ)
+- Tiền điều kiện: User E vừa bị xóa mềm ở TC-USER-01.
+- Các bước: Admin gọi POST /api/v1/users tạo lại đúng username và email của User E.
+- Kết quả mong đợi: 201 Created, tạo thành công bản ghi mới và hiện lại trong GET /api/v1/users (nhờ Partial Unique Index WHERE deleted_at IS NULL).
+
+[TC-USER-03] Chặn Admin tự khóa / tự xóa / tự hạ quyền & bảo vệ RBAC
+- Tiền điều kiện: Hệ thống chỉ có 1 Admin duy nhất; có 1 User thường (Alice).
+- Các bước:
+  1. Admin tự gọi lock/delete/hạ quyền chính mình.
+  2. Alice (USER) gọi các API của Admin (GET /users, POST /devices, GET /logs/audit).
+  3. Alice gọi PATCH /api/v1/users/me với version cũ (Optimistic Lock).
+- Kết quả mong đợi:
+  - B1: Bị chặn (400 FORBIDDEN hoặc 409 CONFLICT).
+  - B2: Bị chặn 403 FORBIDDEN.
+  - B3: Bị chặn 409 OPTIMISTIC_LOCK_CONFLICT.
+
+--------------------------------------------------------------------------------
+PHẦN 3: DEVICES (QUẢN LÝ THIẾT BỊ & TRẠNG THÁI)
+--------------------------------------------------------------------------------
+[TC-DEV-01] Admin thêm thiết bị lẻ & thêm theo số lượng (không cần model_id)
+- Tiền điều kiện: Đăng nhập ADMIN.
+- Các bước:
+  1. Gọi GET /api/v1/devices xem danh sách ban đầu.
+  2. Thêm thiết bị X, Y (quantity=1) và thêm lô thiết bị Z (quantity=3).
+  3. Gọi GET /api/v1/devices và GET /api/v1/devices?unassigned_only=true.
+- Kết quả mong đợi:
+  - B2: 201 Created; X, Y và Z-1, Z-2, Z-3 đều có status="IN_STOCK".
+  - B3: Hiển thị đủ các thiết bị mới, current_holder_username=null.
+
+[TC-DEV-02] Sửa thông tin, State Machine trạng thái, Xóa mềm & Che dữ liệu cho USER
+- Tiền điều kiện: Có thiết bị X (IN_STOCK) và thiết bị đang gán cho Alice (ASSIGNED).
+- Các bước:
+  1. Admin sửa thông tin X (PATCH /devices/{id}) với version đúng, rồi thử sửa với version cũ.
+  2. Admin thử chuyển X trực tiếp từ IN_STOCK -> RETIRED (sai state machine).
+  3. Admin chuyển thiết bị đang ASSIGNED -> REPAIRING -> IN_STOCK.
+  4. Admin thử xóa thiết bị đang ASSIGNED, sau đó xóa thiết bị IN_STOCK.
+  5. Alice gọi GET /devices và thử GET /devices/{id_may_cua_Bob}.
+- Kết quả mong đợi:
+  - B1: Lần 1 -> 200 OK; lần 2 -> 409 OPTIMISTIC_LOCK_CONFLICT.
+  - B2: 409 INVALID_STATE_TRANSITION.
+  - B3: 200 OK theo đúng state machine.
+  - B4: Xóa máy ASSIGNED -> 409 CONFLICT; xóa máy IN_STOCK -> 200 OK (biến mất khỏi danh sách).
+  - B5: Alice chỉ thấy máy mình đang giữ (không lộ purchase_price, supplier); xem máy của Bob trả về 404 NOT_FOUND.
+
+[TC-DEV-03] Tìm kiếm thiết bị (search) theo serial/asset_tag/tên & bảo vệ phạm vi hiển thị
+- Tiền điều kiện: Có thiết bị của Admin/Bob và thiết bị đang gán cho Alice.
+- Các bước:
+  1. Admin tìm với search="", search dài >100 ký tự, search="_" và "%".
+  2. Alice tìm theo serial_number máy mình vs serial_number máy Bob; gọi GET /devices/{bob_dev_id}.
+- Kết quả mong đợi:
+  - B1: rỗng / >100 ký tự trả 422; "_" và "%" đã escape không trả toàn bộ bảng.
+  - B2: Alice tìm được máy mình, tìm máy Bob trả 200 [], chi tiết máy Bob trả 404.
+
+--------------------------------------------------------------------------------
+PHẦN 4: ASSIGNMENTS & HANDOVERS (CẤP PHÁT, BÀN GIAO, CHO MƯỢN & TRUY VẾT)
+--------------------------------------------------------------------------------
+[TC-ASN-01] Admin cấp phát thiết bị & kiểm tra hiển thị 2 chiều (Thiết bị <-> Account)
+- Tiền điều kiện: Thiết bị X, Y (IN_STOCK) và Z, G (IN_STOCK).
+- Các bước:
+  1. Admin cấp phát X, Y cho User A; cấp phát Z, G cho User B.
+  2. Thử cấp phát lại X (đang ASSIGNED) cho User B.
+  3. Admin gọi GET /devices, GET /users, và GET /assignments.
+- Kết quả mong đợi:
+  - B1: 201 Created.
+  - B2: 409 DEVICE_ALREADY_ASSIGNED.
+  - B3: GET /devices thấy X, Y ghi current_holder_username = User A; GET /users thấy User A có assigned_devices_count = 2 và liệt kê đủ X, Y; GET /assignments lưu lịch sử đầy đủ.
+
+[TC-ASN-02] User A BÀN GIAO (TRANSFER) thiết bị X cho User B - Admin ĐỒNG Ý (CONFIRMED)
+- Tiền điều kiện: User A đang giữ thiết bị X.
+- Các bước:
+  1. User A gọi POST /handovers (report_type="TRANSFER", to_user_id=B, đính kèm ảnh .png).
+  2. Thử upload file .exe (sai định dạng).
+  3. Kiểm tra GET /devices, GET /assignments?device_id={X}, và thông báo của Admin.
+  4. Admin gọi POST /handovers/{id}/confirm với status="CONFIRMED".
+- Kết quả mong đợi:
+  - B1: 201 Created, status="PENDING_CONFIRM", assignment của A đóng (returned_at != null), mở assignment mới cho B.
+  - B2: 415 UNSUPPORTED_MEDIA_TYPE.
+  - B3: Admin có thông báo HANDOVER_NEW; thiết bị X ghi current_holder = B.
+  - B4: 200 OK, status="CONFIRMED", gửi thông báo chấp thuận cho cả A và B; lịch sử giữ nguyên chuỗi Admin -> A -> B.
+
+[TC-ASN-03] User A BÀN GIAO (TRANSFER) thiết bị X cho User B - Admin KHÔNG ĐỒNG Ý (DISPUTED)
+- Tiền điều kiện: User A tạo báo cáo TRANSFER thiết bị X cho B (status="PENDING_CONFIRM").
+- Các bước:
+  1. Admin gọi POST /handovers/{id}/confirm với status="DISPUTED".
+  2. Kiểm tra GET /devices, GET /assignments?device_id={X}, và thông báo của A, B.
+- Kết quả mong đợi:
+  - B1: 200 OK, status="DISPUTED".
+  - B2: Hệ thống tự động đóng assignment của B và mở assignment trả thiết bị X về lại cho User A (current_holder = A); cả A và B đều nhận được thông báo bị từ chối & thiết bị đã trả về; lịch sử truy vết lưu đủ 3 bước (A -> B -> hoàn tác về A). Nếu B không còn giữ thiết bị (đã chuyển tiếp/trả), Admin gọi DISPUTED sẽ bị chặn với 409 CONFLICT.
+
+[TC-ASN-04] User A CHO MƯỢN (LOAN) thiết bị X cho User B (Chấp nhận luôn)
+- Tiền điều kiện: User A đang giữ thiết bị X.
+- Các bước:
+  1. User A gọi POST /handovers (report_type="LOAN", due_at=..., to_user_id=B, đính kèm file .pdf).
+  2. Kiểm tra trạng thái báo cáo, quyền giữ thiết bị X, và thông báo.
+- Kết quả mong đợi:
+  - B1: 201 Created, status="CONFIRMED" ngay lập tức (không cần Admin duyệt).
+  - B2: Thiết bị X chuyển sang B giữ; B và Admin đều nhận được thông báo về lượt cho mượn.
+
+[TC-ASN-05] Admin thu hồi thiết bị từ User về kho (kể cả khi đang PENDING_CONFIRM)
+- Tiền điều kiện: User B đang giữ thiết bị X (có thể đang có báo cáo TRANSFER ở trạng thái PENDING_CONFIRM).
+- Các bước:
+  1. Admin gọi POST /assignments/{id}/return (target_status="IN_STOCK").
+  2. Thử gọi POST /handovers/{report_id}/confirm sau khi đã thu hồi; kiểm tra thông báo của A, B, Admin.
+- Kết quả mong đợi:
+  - B1: 200 OK, returned_at được cập nhật qua hàm dùng chung close_active_assignment(), thiết bị X quay về status="IN_STOCK", xuất hiện lại khi lọc unassigned_only=true. Nếu có báo cáo PENDING_CONFIRM trước đó, báo cáo tự động chuyển sang DISPUTED và gửi thông báo cho A, B, Admin.
+  - B2: Xác nhận lại báo cáo đã DISPUTED trả về 409 HANDOVER_ALREADY_PROCESSED.
+
+[TC-ASN-06] Đua tải đồng thời - 20 luồng cùng tạo báo cáo bàn giao trên 1 thiết bị
+- Tiền điều kiện: User A đang giữ thiết bị X, DB có partial unique index uq_handover_one_pending_per_device.
+- Các bước: Bắn đồng thời 20 request POST /handovers cho thiết bị X.
+- Kết quả mong đợi: Đúng 1 request thành công (201 Created), 19 request còn lại nhận 409 HANDOVER_PENDING_CONFIRM, không phát sinh dòng assignment thừa.
+
+[TC-ASN-07] Chặn TRANSFER và LOAN mới khi thiết bị còn báo cáo PENDING_CONFIRM
+- Tiền điều kiện: Thiết bị X đang có báo cáo TRANSFER ở trạng thái PENDING_CONFIRM.
+- Các bước: B hoặc A gửi POST /handovers với report_type="TRANSFER" hoặc "LOAN".
+- Kết quả mong đợi: Đều trả về 409 HANDOVER_PENDING_CONFIRM.
+
+[TC-ASN-08] Admin DISPUTED khi B đã không còn giữ thiết bị
+- Tiền điều kiện: Báo cáo TRANSFER PENDING_CONFIRM nhưng assignment của B đã bị đóng trước đó.
+- Các bước: Admin gọi POST /handovers/{id}/confirm với status="DISPUTED".
+- Kết quả mong đợi: Trả về 409 CONFLICT, không tạo assignment hoàn tác sai.
+
+[TC-ASN-09] Admin thu hồi / đổi trạng thái / khóa user khi máy đang PENDING_CONFIRM
+- Tiền điều kiện: Thiết bị X có báo cáo TRANSFER PENDING_CONFIRM; user Bob đang giữ thiết bị khác.
+- Các bước:
+  1. Admin thu hồi thiết bị X (POST /assignments/{id}/return).
+  2. Admin khóa user Bob (POST /users/{bob_id}/lock).
+- Kết quả mong đợi:
+  - B1: Assignment đóng qua close_active_assignment, báo cáo chuyển DISPUTED kèm ghi chú, gửi thông báo cho A, B, Admin; xác nhận lại trả 409 HANDOVER_ALREADY_PROCESSED.
+  - B2: Thiết bị của Bob tự động thu hồi về IN_STOCK.
+
+[TC-ASN-10] Đua tải đồng thời - 2 Admin cùng xác nhận/từ chối 1 báo cáo bàn giao
+- Tiền điều kiện: Báo cáo TRANSFER đang ở PENDING_CONFIRM.
+- Các bước: 10 luồng Admin đồng thời gọi POST /handovers/{id}/confirm (CONFIRMED/DISPUTED).
+- Kết quả mong đợi: Đúng 1 luồng thành công (200 OK), các luồng còn lại nhận 409 HANDOVER_ALREADY_PROCESSED.
+
+[TC-ASN-11] Tải file đính kèm có kiểm tra quyền & header nosniff
+- Tiền điều kiện: Có báo cáo bàn giao kèm file ảnh giữa Alice và Bob.
+- Các bước: Alice, Bob, Admin, người thứ 3 (outsider) và ID không tồn tại gọi GET /attachments/{id}/download.
+- Kết quả mong đợi: Alice/Bob/Admin -> 200 OK kèm header X-Content-Type-Options: nosniff; outsider -> 404; ID không tồn tại -> 404.
+
+--------------------------------------------------------------------------------
+PHẦN 5: REQUESTS (YÊU CẦU CẤP PHÁT & ĐỒNG THỜI)
+--------------------------------------------------------------------------------
+[TC-REQ-01] Luồng yêu cầu cấp phát chuẩn (Duyệt -> Cấp phát & Từ chối & Tự hủy)
+- Tiền điều kiện: Trong kho có thiết bị/vật tư.
+- Các bước:
+  1. User tạo yêu cầu R1 -> Admin Approve -> Admin Fulfill.
+  2. User tạo yêu cầu R2 -> Admin Reject (kèm lý do).
+  3. User tạo yêu cầu R3 -> User tự Cancel khi còn PENDING.
+- Kết quả mong đợi:
+  - R1: PENDING -> APPROVED -> FULFILLED (hoặc PARTIALLY_FULFILLED nếu đơn nhiều item mà kho chỉ đủ một phần, sau đó nhập thêm hàng gọi fulfill tiếp để lên FULFILLED); thiết bị được gán vào lịch sử & danh sách thiết bị; User nhận thông báo.
+  - R2: PENDING -> REJECTED; User nhận thông báo kèm lý do; không trừ kho/không tạo assignment.
+  - R3: PENDING -> CANCELLED; không thể approve/fulfill nữa (409).
+
+[TC-REQ-02] Đua tải đồng thời - 20 người cùng xin 3 con chuột (Consumable)
+- Tiền điều kiện: Kho có đúng 3 con chuột (stock_items.quantity = 3).
+- Các bước:
+  1. 20 luồng song song tạo 20 request xin 1 con chuột.
+  2. Admin approve cả 20 request.
+  3. 20 luồng song song gọi POST /requests/{id}/fulfill.
+- Kết quả mong đợi:
+  - B1: Cả 20 request đều ghi nhận PENDING (không xung đột).
+  - B3: Đúng 3 request thành công (FULFILLED), 17 request còn lại trả về 409 OUT_OF_STOCK (giữ trạng thái APPROVED chờ hàng); tồn kho về đúng 0, không bao giờ âm.
+
+[TC-REQ-03] Đua tải đồng thời - 20 luồng cùng giành 1 thiết bị / 2 Admin cùng duyệt 1 request
+- Các bước:
+  1. 20 luồng cùng gọi POST /assignments cho 1 thiết bị IN_STOCK.
+  2. 20 luồng cùng gọi approve/reject cho 1 request PENDING.
+  3. 5 luồng gửi trùng 1 Idempotency-Key cho POST /requests.
+- Kết quả mong đợi:
+  - B1: Đúng 1 thành công (201), 19 thua (409 DEVICE_ALREADY_ASSIGNED).
+  - B2: Đúng 1 thành công (200), 19 thua (409 INVALID_STATE_TRANSITION).
+  - B3: Chỉ tạo đúng 1 request trong DB.
+
+[TC-REQ-04] Cấp phát từng phần (PARTIALLY_FULFILLED -> PARTIALLY_FULFILLED -> FULFILLED) & Đóng phần còn lại
+- Tiền điều kiện: Kho có 1 Laptop IN_STOCK và 3 con chuột (stock_items.quantity = 3).
+- Các bước:
+  1. User tạo request 2 item: 1 Laptop + 5 chuột. Admin duyệt (APPROVED).
+  2. Admin gọi fulfill lần 1 -> cấp được 1 Laptop + 3 chuột (tổng 4/6).
+  3. Nhập thêm 1 chuột -> Admin gọi fulfill lần 2 (tổng 5/6).
+  4. Nhập thêm 1 chuột -> Admin gọi fulfill lần 3 (tổng 6/6).
+  5. Kiểm tra với 1 request PARTIALLY_FULFILLED khác: Admin gọi POST /requests/{id}/close để đóng phần còn lại.
+- Kết quả mong đợi:
+  - B2: status = PARTIALLY_FULFILLED, thông báo cho User có nội dung "Đã cấp 4/6".
+  - B3: status vẫn là PARTIALLY_FULFILLED (5/6), giữ nguyên created_at gốc trong hàng đợi FIFO.
+  - B4: status chuyển sang FULFILLED (6/6).
+  - B5: status chuyển sang CLOSED, phần đã giao trước đó vẫn giữ nguyên (không hoàn kho).
+
+[TC-REQ-05] Đóng phần còn thiếu (POST /requests/{id}/close) từ APPROVED & PARTIALLY_FULFILLED
+- Tiền điều kiện: Có request ở PENDING, APPROVED, và CLOSED.
+- Các bước: Admin gọi POST /requests/{id}/close trên từng trạng thái.
+- Kết quả mong đợi: APPROVED / PARTIALLY_FULFILLED -> 200 OK (CLOSED, loại khỏi backlog, không hoàn kho); PENDING / FULFILLED / CLOSED -> 409.
+
+[TC-REQ-06] Đua tải đồng thời - 2 Admin cùng cấp phát 1 request
+- Tiền điều kiện: Có request APPROVED xin 1 chuột.
+- Các bước: 10 luồng Admin đồng thời gọi POST /requests/{id}/fulfill.
+- Kết quả mong đợi: Đúng 1 luồng thành công (200 OK), 9 luồng còn lại nhận 409, kho không âm.
+
+[TC-REQ-07] Danh sách chờ cấp phát (GET /requests/backlog) đúng thứ tự FIFO theo created_at gốc
+- Tiền điều kiện: 2 request APPROVED (r1 tạo trước r2), r1 đã được cấp một phần.
+- Các bước: Admin gọi GET /api/v1/requests/backlog.
+- Kết quả mong đợi: r1 vẫn đứng trước r2 theo created_at gốc.
+
+--------------------------------------------------------------------------------
+PHẦN 6: NOTIFICATIONS, WARRANTY JOB & LOGS
+--------------------------------------------------------------------------------
+[TC-NOTIF-01] Kiểm tra thông báo & Job cảnh báo bảo hành / bàn giao chờ quá lâu
+- Tiền điều kiện: Có thiết bị sắp hết bảo hành trong 20 ngày (nằm trong mốc 30 ngày) và/hoặc có báo cáo PENDING_CONFIRM tạo quá HANDOVER_PENDING_ALERT_DAYS (mặc định 3 ngày).
+- Các bước:
+  1. Chạy job check_expiring_warranties() và check_pending_handovers_too_long() 2 lần liên tiếp.
+  2. Admin kiểm tra GET /notifications/unread-count và gọi POST /notifications/read-all.
+  3. User kiểm tra GET /notifications (chỉ thấy thông báo liên quan đến mình, không thấy cảnh báo bảo hành của Admin).
+- Kết quả mong đợi:
+  - B1: Tạo đúng 1 thông báo cho mỗi Admin ở lần chạy 1, lần chạy 2 không tạo trùng (dedup_key); báo cáo PENDING_CONFIRM vẫn giữ nguyên trạng thái (không tự duyệt/hủy).
+  - B2: unread_count giảm về 0 sau read-all.
+
+[TC-NOTIF-02] Job nhắc báo cáo bàn giao PENDING_CONFIRM quá HANDOVER_PENDING_ALERT_DAYS
+- Tiền điều kiện: Có báo cáo PENDING_CONFIRM với created_at quá HANDOVER_PENDING_ALERT_DAYS (3 ngày).
+- Các bước: Chạy check_pending_handovers_too_long() 2 lần trong cùng ngày.
+- Kết quả mong đợi: Lần 1 tạo thông báo nhắc Admin (dedup_key theo ngày), lần 2 trả về 0; trạng thái báo cáo vẫn giữ PENDING_CONFIRM.
+
+[TC-LOG-01] Kiểm tra Audit Logs & Auth Logs (Chỉ Admin xem, Append-only, Cursor Pagination)
+- Tiền điều kiện: Đã phát sinh nhiều sự kiện auth và audit.
+- Các bước:
+  1. User thường gọi GET /logs/audit và GET /logs/auth.
+  2. Admin gọi GET /logs/audit?limit=1 rồi dùng next_cursor lấy trang tiếp theo.
+  3. Thử chạy SQL UPDATE / DELETE trực tiếp trên bảng audit_logs.
+- Kết quả mong đợi:
+  - B1: 403 FORBIDDEN.
+  - B2: Trả về đúng bản ghi tiếp theo không trùng, không sót.
+  - B3: Trigger SQLite chặn lại với lỗi "audit_logs is append-only".
+
+--------------------------------------------------------------------------------
+PHẦN 7: DASHBOARD, SỔ CÁI KHO, DANH BẠ USER & JOB NỀN MỞ RỘNG
+--------------------------------------------------------------------------------
+[TC-DASH-01] Kiểm tra Dashboard Admin, Danh bạ User, Sổ cái kho & Nhắc quá hạn LOAN
+- Tiền điều kiện: Có thiết bị kèm location, vật tư có stock_movements, và khoản mượn LOAN quá due_at.
+- Các bước:
+  1. User thường gọi GET /api/v1/users/directory?search=bob để tìm người nhận bàn giao.
+  2. Admin điều chỉnh tồn kho vật tư và gọi GET /api/v1/device-models/{id}/stock/movements.
+  3. Chạy job check_overdue_loans() 2 lần liên tiếp và job cleanup_expired_records().
+  4. Admin gọi GET /api/v1/dashboard/summary.
+- Kết quả mong đợi:
+  - B1: 200 OK, chỉ trả thông tin tối thiểu (id, username, full_name, department).
+  - B2: Sổ cái stock_movements ghi đúng IMPORT/EXPORT/FULFILL và quantity_after.
+  - B3: Lần 1 gửi thông báo nhắc quá hạn cho người mượn & Admin, lần 2 không trùng.
+  - B4: Trả về đầy đủ số liệu thống kê thiết bị, bảo hành, yêu cầu, mượn quá hạn, tồn kho thấp.

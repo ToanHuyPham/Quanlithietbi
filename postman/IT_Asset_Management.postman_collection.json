@@ -1,0 +1,404 @@
+{
+  "info": {
+    "name": "IT Asset Management API v1",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Bộ API test hệ thống Quản lý thiết bị IT nội bộ (FastAPI + SQLite)"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{access_token}}", "type": "string" }
+    ]
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Kiểm tra hệ thống (Health Check)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/health"
+          }
+        },
+        {
+          "name": "Đăng nhập",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Login 200', function () { pm.response.to.have.status(200); });",
+                  "const json = pm.response.json();",
+                  "if (json.success && json.data) {",
+                  "  pm.environment.set('access_token', json.data.access_token);",
+                  "  pm.environment.set('refresh_token', json.data.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"Admin@123456\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Thông tin bản thân",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "Làm mới Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.success && json.data) {",
+                  "  pm.environment.set('access_token', json.data.access_token);",
+                  "  pm.environment.set('refresh_token', json.data.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/refresh"
+          }
+        },
+        {
+          "name": "Đổi Password (Lần đầu Đăng nhập / Reset)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"current_password\": \"User@123456\",\n  \"new_password\": \"UserNew@123456\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/change-password"
+          }
+        },
+        {
+          "name": "Đăng xuất",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\",\n  \"all_sessions\": false\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Danh bạ User chọn người nhận (User/Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/users/directory"
+          }
+        },
+        {
+          "name": "Xem danh sách Account",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/users?page=1&page_size=20"
+          }
+        },
+        {
+          "name": "Tạo mới Account",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "create-user-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"david\",\n  \"email\": \"david@example.com\",\n  \"full_name\": \"Pham David\",\n  \"date_of_birth\": \"1997-05-20\",\n  \"joined_at\": \"2025-02-01\",\n  \"phone\": \"0901000099\",\n  \"department\": \"Engineering\",\n  \"role\": \"USER\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/users"
+          }
+        },
+        {
+          "name": "User gọi API của Admin (Kỳ vọng 403)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/users"
+          }
+        },
+        {
+          "name": "Sửa thông tin cá nhân (Đang đăng nhập)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"Updated Name\",\n  \"email\": \"updated@example.com\",\n  \"date_of_birth\": \"1997-05-20\",\n  \"phone\": \"0909999888\",\n  \"department\": \"Engineering\",\n  \"version\": 1\n}"
+            },
+            "url": "{{base_url}}/api/v1/users/me"
+          }
+        },
+        {
+          "name": "Khóa Account",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/users/{{user_id}}/lock"
+          }
+        },
+        {
+          "name": "Mở khóa Account",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/users/{{user_id}}/unlock"
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/users/{{user_id}}/reset-password"
+          }
+        },
+        {
+          "name": "Xóa mềm Account",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/api/v1/users/{{user_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Devices",
+      "item": [
+        {
+          "name": "Danh sách Thiết bị",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/devices",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "devices"],
+              "query": [
+                { "key": "unassigned_only", "value": "true", "disabled": true, "description": "Tick chọn để chỉ xem thiết bị CHƯA bàn giao cho ai" },
+                { "key": "status", "value": "ASSIGNED", "disabled": true, "description": "Lọc theo trạng thái: IN_STOCK | ASSIGNED | REPAIRING | LOST | RETIRED" },
+                { "key": "search", "value": "", "disabled": true, "description": "Tìm theo tên, asset_tag, serial_number" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Thêm mới Thiết bị",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dell Latitude 5430\",\n  \"asset_tag\": \"IT-LAP-005\",\n  \"serial_number\": \"SN-DELL-0005\",\n  \"quantity\": 1,\n  \"location\": \"Tầng 3 - Kho IT\",\n  \"warranty_expire_at\": \"2028-11-28T00:00:00Z\",\n  \"purchase_price\": 25000000,\n  \"supplier\": \"FPT Synnex\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/devices"
+          }
+        },
+        {
+          "name": "Sửa thông tin Thiết bị",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dell Latitude 5430 #03 (Updated)\",\n  \"purchase_price\": 25500000,\n  \"supplier\": \"Phong Vu\",\n  \"version\": 1\n}"
+            },
+            "url": "{{base_url}}/api/v1/devices/{{device_id}}"
+          }
+        },
+        {
+          "name": "Đổi trạng thái Thiết bị",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"REPAIRING\",\n  \"version\": 1\n}"
+            },
+            "url": "{{base_url}}/api/v1/devices/{{device_id}}/status"
+          }
+        },
+        {
+          "name": "Xóa mềm Thiết bị",
+          "request": { "method": "DELETE", "url": "{{base_url}}/api/v1/devices/{{device_id}}" }
+        }
+      ]
+    },
+    {
+      "name": "Assignments & Handovers",
+      "item": [
+        {
+          "name": "Lịch sử bàn giao",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/assignments?device_id={{device_id}}"
+          }
+        },
+        {
+          "name": "Cấp phát thiết bị cho User",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "assign-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_id\": \"{{device_id}}\",\n  \"assigned_to_user_id\": \"{{user_id}}\",\n  \"note\": \"Bàn giao ban đầu\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/assignments"
+          }
+        },
+        {
+          "name": "Tạo báo cáo bàn giao",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Idempotency-Key", "value": "{{$guid}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "device_id", "value": "{{device_id}}", "type": "text" },
+                { "key": "to_user_id", "value": "{{user_id}}", "type": "text" },
+                { "key": "report_type", "value": "TRANSFER", "type": "text", "description": "TRANSFER (bàn giao - cần Admin xác nhận) hoặc LOAN (cho mượn - chấp nhận luôn)" },
+                { "key": "due_at", "value": "", "type": "text", "disabled": true, "description": "Hạn trả nếu là LOAN (vd: 2026-12-15T00:00:00Z)" },
+                { "key": "note", "value": "Bàn giao máy tình trạng tốt", "type": "text" },
+                { "key": "file", "type": "file", "src": "" }
+              ]
+            },
+            "url": "{{base_url}}/api/v1/handovers"
+          }
+        },
+        {
+          "name": "Xác nhận báo cáo bàn giao",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CONFIRMED\",\n  \"note\": \"Đã kiểm tra biên bản\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/handovers/{{handover_id}}/confirm"
+          }
+        },
+        {
+          "name": "Tải file đính kèm (Attachment)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/attachments/{{attachment_id}}/download"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Requests (Yêu cầu cấp phát)",
+      "item": [
+        {
+          "name": "Tạo yêu cầu cấp phát (Có Idempotency-Key)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "req-idem-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Cần chuột cho nhân viên mới\",\n  \"items\": [\n    { \"model_id\": \"{{model_id}}\", \"quantity_requested\": 1 }\n  ]\n}"
+            },
+            "url": "{{base_url}}/api/v1/requests"
+          }
+        },
+        {
+          "name": "Duyệt yêu cầu (Admin)",
+          "request": { "method": "POST", "url": "{{base_url}}/api/v1/requests/{{request_id}}/approve" }
+        },
+        {
+          "name": "Cấp phát thực tế (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "fulfill-001" }
+            ],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{base_url}}/api/v1/requests/{{request_id}}/fulfill"
+          }
+        },
+        {
+          "name": "Hàng đợi thiếu hàng - Backlog (Admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/requests/backlog"
+          }
+        },
+        {
+          "name": "Hủy yêu cầu khi còn PENDING (Owner)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/requests/{{request_id}}/cancel"
+          }
+        },
+        {
+          "name": "Đóng phần còn thiếu - CLOSED (Admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/requests/{{request_id}}/close"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notifications (Thông báo)",
+      "item": [
+        { "name": "Danh sách Thông báo", "request": { "method": "GET", "url": "{{base_url}}/api/v1/notifications" } },
+        { "name": "Đếm thông báo chưa đọc", "request": { "method": "GET", "url": "{{base_url}}/api/v1/notifications/unread-count" } },
+        { "name": "Đánh dấu tất cả đã đọc", "request": { "method": "POST", "url": "{{base_url}}/api/v1/notifications/read-all" } }
+      ]
+    },
+    {
+      "name": "Logs (Nhật ký hệ thống)",
+      "item": [
+        { "name": "Nhật ký thay đổi dữ liệu - Audit Logs (Cursor)", "request": { "method": "GET", "url": "{{base_url}}/api/v1/logs/audit?limit=50" } },
+        { "name": "Nhật ký đăng nhập - Auth Logs (Cursor)", "request": { "method": "GET", "url": "{{base_url}}/api/v1/logs/auth?limit=50" } }
+      ]
+    },
+    {
+      "name": "Dashboard (Thống kê Admin)",
+      "item": [
+        { "name": "Tổng quan hệ thống", "request": { "method": "GET", "url": "{{base_url}}/api/v1/dashboard/summary" } }
+      ]
+    }
+  ]
+}
