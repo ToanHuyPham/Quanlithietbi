@@ -4,7 +4,8 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Callable, Generator, TypeVar
 
@@ -18,8 +19,46 @@ from app.core.config import get_settings
 T = TypeVar("T")
 
 
+class _ClockOverride:
+    """Mutable fake clock: each read advances by `tick` so events keep a deterministic order."""
+
+    def __init__(self, start: datetime, tick: timedelta) -> None:
+        self.current = start
+        self.tick = tick
+
+    def read(self) -> datetime:
+        value = self.current
+        self.current = value + self.tick
+        return value
+
+
+_clock_override: ContextVar[_ClockOverride | None] = ContextVar("_clock_override", default=None)
+
+
 def utc_now() -> datetime:
+    """Single source of "now" for the whole app (services, jobs, column defaults)."""
+    override = _clock_override.get()
+    if override is not None:
+        return override.read()
     return datetime.now(timezone.utc)
+
+
+@contextmanager
+def override_utc_now(
+    at: datetime, tick: timedelta = timedelta(milliseconds=1)
+) -> Generator[None, None, None]:
+    """Temporarily makes utc_now() start at `at` (advancing by `tick` per call).
+
+    Intended for seeding/demo data and tests only. Scoped to the current context
+    (thread / async task), so concurrent requests keep using the real clock.
+    """
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    token = _clock_override.set(_ClockOverride(at.astimezone(timezone.utc), tick))
+    try:
+        yield
+    finally:
+        _clock_override.reset(token)
 
 
 def new_uuid() -> str:

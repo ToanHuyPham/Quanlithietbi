@@ -77,7 +77,7 @@ def return_consumable(
                 reference_type="assignment",
                 reference_id=assignment.id,
                 actor_id=actor.id,
-                reason=reason,
+                note=reason[:255],
             )
         )
 
